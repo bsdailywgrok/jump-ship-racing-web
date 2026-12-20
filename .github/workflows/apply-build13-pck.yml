@@ -1,0 +1,48 @@
+name: apply-build13-pck
+on:
+  push:
+    branches:
+      - build13-binary-check
+    paths:
+      - build13-pck.xor.zlib.b64
+      - .github/workflows/apply-build13-pck.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply pack patch
+        run: |
+          python3 << 'PY'
+          import base64, hashlib, zlib
+          from pathlib import Path
+
+          expected_old = "57ce445b5cedcddb0851896d35fac569880379b8d97ade9dd7844bc652cc9d82"
+          expected_new = "d8993adc55ef4f63bbb223fcfd5afe3420cc8d900f6d13ed92a5be24d32250df"
+          old = Path("index.pck").read_bytes()
+          old_sha = hashlib.sha256(old).hexdigest()
+          if old_sha != expected_old:
+              raise SystemExit(f"unexpected base pck {old_sha}")
+          patch = zlib.decompress(base64.b64decode(Path("build13-pck.xor.zlib.b64").read_bytes()))
+          if len(patch) < len(old):
+              raise SystemExit("patch shorter than base pack")
+          rebuilt = bytes(a ^ b for a, b in zip(old, patch)) + patch[len(old):]
+          new_sha = hashlib.sha256(rebuilt).hexdigest()
+          if new_sha != expected_new or len(rebuilt) != 33144272:
+              raise SystemExit(f"patched pck mismatch {new_sha} {len(rebuilt)}")
+          Path("index.pck").write_bytes(rebuilt)
+          print(f"patched {len(rebuilt)} {new_sha}")
+          PY
+      - name: Commit patched pack
+        run: |
+          git config user.name "bsdailywgrok"
+          git config user.email "bsdailywgrok@gmail.com"
+          git add index.pck
+          if git diff --cached --quiet; then
+            echo "pack already current"
+            exit 0
+          fi
+          git commit -m "Publish Build 13 pack"
+          git push
